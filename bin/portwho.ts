@@ -2,7 +2,13 @@
 import readline from 'node:readline';
 
 import { parseArgs, type Listener, type ParsedArgs } from '../lib/parse.ts';
-import { collectListeners, isAlive, isListeningByKernel, readProcessDetails } from '../lib/system.ts';
+import {
+  collectListeners,
+  isAlive,
+  isListeningByKernel,
+  readProcessDetails,
+  readProcessStartTime,
+} from '../lib/system.ts';
 
 const EXIT_OK = 0;
 const EXIT_NOT_FOUND = 1;
@@ -128,6 +134,17 @@ async function terminate(port: number, listeners: Listener[]): Promise<number> {
     return EXIT_ERROR;
   }
 
+  const protectedPids = pids.filter((pid) => pid === 1 || pid === process.pid);
+  if (protectedPids.length > 0) {
+    const reasons = protectedPids.map((pid) => (pid === 1 ? 'PID 1 (init)' : `portwho itself (PID ${pid})`));
+    console.error(`Refusing to terminate ${reasons.join(', ')}.`);
+    return EXIT_ERROR;
+  }
+
+  // Capture start times before the prompt. After confirmation each PID
+  // must still own the port and still be the same process.
+  const targets = pids.map((pid) => ({ pid, startTime: readProcessStartTime(pid) }));
+
   const subject = pids.length === 1 ? `PID ${pids[0]}` : `${pids.length} processes (PIDs ${pids.join(', ')})`;
   const answer = await ask(`\nTerminate ${subject}? [y/N] `);
   if (answer === null || !/^(y|yes)$/i.test(answer.trim())) {
@@ -135,10 +152,33 @@ async function terminate(port: number, listeners: Listener[]): Promise<number> {
     return EXIT_OK;
   }
 
+  const currentPids = new Set(collectListeners(port).map((listener) => listener.pid));
+  const signalled: number[] = [];
   let failed = false;
-  for (const pid of pids) {
+
+  for (const target of targets) {
+    const { pid } = target;
+
+    if (!currentPids.has(pid)) {
+      if (isAlive(pid)) {
+        failed = true;
+        console.error(`PID ${pid} no longer owns port ${port}; not signalling.`);
+      } else {
+        console.log(`PID ${pid} is already gone.`);
+      }
+      continue;
+    }
+
+    const currentStart = readProcessStartTime(pid);
+    if (target.startTime !== null && currentStart !== null && target.startTime !== currentStart) {
+      failed = true;
+      console.error(`PID ${pid} was reused by another process; not signalling.`);
+      continue;
+    }
+
     try {
       process.kill(pid, 'SIGTERM');
+      signalled.push(pid);
       console.log(`Sent SIGTERM to PID ${pid}.`);
     } catch (caught) {
       const error = caught as { code?: string; message: string };
@@ -156,11 +196,11 @@ async function terminate(port: number, listeners: Listener[]): Promise<number> {
   }
 
   const deadline = Date.now() + 2000;
-  while (pids.some((pid) => isAlive(pid)) && Date.now() < deadline) {
+  while (signalled.some((pid) => isAlive(pid)) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  for (const pid of pids) {
+  for (const pid of signalled) {
     if (isAlive(pid)) {
       failed = true;
       console.error(`PID ${pid} is still running.`);

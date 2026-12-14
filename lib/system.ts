@@ -6,6 +6,8 @@ import {
   parseLsofFields,
   parsePasswdUser,
   parseProcNet,
+  parseProcStatStartTime,
+  parseProcStatState,
   parseProcStatusUid,
   planSocketLookup,
   processNameFrom,
@@ -220,6 +222,15 @@ export function readUserForPid(pid: number): string | null {
   }
 }
 
+/** Read a process's start time; used to detect PID reuse. */
+export function readProcessStartTime(pid: number): string | null {
+  try {
+    return parseProcStatStartTime(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Ask the kernel whether any socket is listening on `port`. Works for
  * sockets owned by other users, where lsof reports nothing at all.
@@ -231,8 +242,17 @@ export function isListeningByKernel(port: number): boolean {
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return errorCode(error) === 'EPERM';
+  }
+
+  // A zombie still answers signal 0 but has already exited; its parent
+  // may simply not have reaped it yet (for example while blocked in a
+  // synchronous call). Treat it as gone.
+  try {
+    const state = parseProcStatState(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    return state !== 'Z' && state !== 'X';
+  } catch {
+    return true;
   }
 }

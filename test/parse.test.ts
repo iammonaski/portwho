@@ -10,6 +10,8 @@ import {
   parsePasswdUser,
   parsePort,
   parseProcNet,
+  parseProcStatStartTime,
+  parseProcStatState,
   parseProcStatusUid,
   planSocketLookup,
   processNameFrom,
@@ -106,6 +108,20 @@ test('parseProcNet returns only LISTEN sockets with their inodes', () => {
 test('parseProcStatusUid reads the real UID', () => {
   assert.equal(parseProcStatusUid('Name:\tnode\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\n'), 1000);
   assert.equal(parseProcStatusUid('Name:\tnode\n'), null);
+});
+
+test('parseProcStatState reads the state field', () => {
+  assert.equal(parseProcStatState('123 (node) S 1 2 3'), 'S');
+  assert.equal(parseProcStatState('123 (next-server (v1) Z 1 2 3'), 'Z');
+  assert.equal(parseProcStatState('garbage'), null);
+});
+
+test('parseProcStatStartTime reads field 22 despite parentheses in comm', () => {
+  const rest = ['S', ...Array.from({ length: 18 }, (_, i) => String(i + 1)), '987654321'];
+  assert.equal(parseProcStatStartTime(`123 (node) ${rest.join(' ')}`), '987654321');
+  assert.equal(parseProcStatStartTime(`123 (next-server (v1) ${rest.join(' ')}`), '987654321');
+  assert.equal(parseProcStatStartTime('not a stat line'), null);
+  assert.equal(parseProcStatStartTime('123 (node) S 1 2 3'), null);
 });
 
 test('planSocketLookup asks for sockets lsof did not report', () => {

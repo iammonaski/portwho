@@ -236,6 +236,34 @@ export function parseProcStatusUid(text: string): number | null {
 }
 
 /**
+ * Read the process state (field 3) from /proc/<pid>/stat. The comm
+ * field may contain spaces and parentheses, so split after the last ')'.
+ */
+export function parseProcStatState(text: string): string | null {
+  const close = String(text).lastIndexOf(')');
+  if (close === -1) return null;
+
+  const fields = String(text).slice(close + 1).trim().split(/\s+/);
+  const state = fields[0];
+  return state && /^[A-Z]$/.test(state) ? state : null;
+}
+
+/**
+ * Read the process start time (field 22) from /proc/<pid>/stat. The
+ * comm field may contain spaces and parentheses, so split after the
+ * last ')'. Returns null when the line is malformed.
+ */
+export function parseProcStatStartTime(text: string): string | null {
+  const close = String(text).lastIndexOf(')');
+  if (close === -1) return null;
+
+  const fields = String(text).slice(close + 1).trim().split(/\s+/);
+  const starttime = fields[19]; // state is field 3, starttime is field 22
+  if (!starttime || !/^\d+$/.test(starttime)) return null;
+  return starttime;
+}
+
+/**
  * Resolve a UID to a login name using the contents of /etc/passwd.
  * Returns null when the user is not listed there.
  */
