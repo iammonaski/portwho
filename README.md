@@ -1,7 +1,6 @@
 # portwho
 
-What is using that port? `portwho` answers it. Node.js runs the TypeScript
-directly. No runtime dependencies.
+`portwho` answers the question every developer asks when a port is already in use: *what is holding it?* Run it with no arguments to list every listening TCP port with its PID, process name and user. Run `portwho 3000` to see the full command behind a single port. Add `--kill` to terminate the owning process after a `y/N` prompt — never without confirmation.
 
 Requires Node.js 22.18+ (native TypeScript type stripping) and `lsof`.
 
