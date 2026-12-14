@@ -1,7 +1,7 @@
 # portwho
 
 What is using that port? `portwho` answers it. Node.js runs the TypeScript
-directly; Bun is only the package manager. No runtime dependencies.
+directly. No runtime dependencies.
 
 Requires Node.js 22.18+ (native TypeScript type stripping) and `lsof`.
 
