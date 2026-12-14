@@ -11,7 +11,9 @@ import {
   parsePort,
   parseProcNet,
   parseProcStatusUid,
+  planSocketLookup,
   processNameFrom,
+  type Listener,
 } from '../lib/parse.ts';
 
 test('parsePort accepts only integers from 1 to 65535', () => {
@@ -104,6 +106,35 @@ test('parseProcNet returns only LISTEN sockets with their inodes', () => {
 test('parseProcStatusUid reads the real UID', () => {
   assert.equal(parseProcStatusUid('Name:\tnode\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\n'), 1000);
   assert.equal(parseProcStatusUid('Name:\tnode\n'), null);
+});
+
+test('planSocketLookup asks for sockets lsof did not report', () => {
+  const kernel = [
+    { port: 3000, inode: 1 },
+    { port: 3000, inode: 2 },
+    { port: 3000, inode: 2 }, // same socket seen in /proc/net/tcp6
+    { port: 4000, inode: 3 },
+  ];
+  const listener = (port: number, pid: number, address = '127.0.0.1'): Listener => ({
+    port,
+    address,
+    pid,
+    command: 'node',
+    user: 'alice',
+    uid: 1000,
+  });
+
+  // Nothing from lsof: every distinct inode must be looked up.
+  assert.deepEqual(planSocketLookup(kernel, []), [1, 2, 3]);
+  // lsof found only the process on 4000.
+  assert.deepEqual(planSocketLookup(kernel, [listener(4000, 10)]), [1, 2]);
+  // lsof sees every socket on both ports.
+  assert.deepEqual(
+    planSocketLookup(kernel, [listener(3000, 10), listener(3000, 11, '127.0.0.2'), listener(4000, 10)]),
+    [],
+  );
+  // A duplicated lsof record is collapsed, so it does not look like a gap.
+  assert.deepEqual(planSocketLookup([{ port: 3000, inode: 1 }], [listener(3000, 10), listener(3000, 10)]), []);
 });
 
 test('parsePasswdUser maps a UID to a login name', () => {

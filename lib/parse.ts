@@ -190,6 +190,44 @@ export function parseProcNet(text: string): SocketEntry[] {
 }
 
 /**
+ * Decide which kernel socket inodes need an owner lookup. lsof is the
+ * primary source, but it can miss individual processes (and hides
+ * sockets owned by other users). Whenever the kernel reports more
+ * distinct sockets for a port than lsof reported listeners, every
+ * socket on that port is looked up via /proc.
+ */
+export function planSocketLookup(kernel: SocketEntry[], listeners: Listener[]): number[] {
+  const inodesByPort = new Map<number, Set<number>>();
+  for (const entry of kernel) {
+    let inodes = inodesByPort.get(entry.port);
+    if (!inodes) {
+      inodes = new Set();
+      inodesByPort.set(entry.port, inodes);
+    }
+    inodes.add(entry.inode);
+  }
+
+  const seenByPort = new Map<number, Set<string>>();
+  for (const listener of listeners) {
+    const key = `${listener.pid ?? 'unknown'}:${listener.address ?? ''}`;
+    let seen = seenByPort.get(listener.port);
+    if (!seen) {
+      seen = new Set();
+      seenByPort.set(listener.port, seen);
+    }
+    seen.add(key);
+  }
+
+  const inodes: number[] = [];
+  for (const [port, portInodes] of inodesByPort) {
+    if (portInodes.size > (seenByPort.get(port)?.size ?? 0)) {
+      inodes.push(...portInodes);
+    }
+  }
+  return inodes;
+}
+
+/**
  * Extract the real UID from the contents of /proc/<pid>/status.
  */
 export function parseProcStatusUid(text: string): number | null {

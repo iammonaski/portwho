@@ -7,6 +7,7 @@ import {
   parsePasswdUser,
   parseProcNet,
   parseProcStatusUid,
+  planSocketLookup,
   processNameFrom,
   type Listener,
   type SocketEntry,
@@ -132,24 +133,38 @@ export function findSocketOwners(inodes: Iterable<number>): Map<number, number> 
 /**
  * lsof 4.99 silently skips processes whose thread name contains an
  * unbalanced parenthesis (for example "next-server (v1"). Fill those
- * sockets in from /proc, which needs no special privileges.
+ * sockets in from /proc, which needs no special privileges. This also
+ * covers mixed views: a port where lsof sees some owners but not all.
  */
 export function collectListeners(port?: number): Listener[] {
   const listeners = listListeners(port);
-  const knownPorts = new Set(listeners.map((listener) => listener.port));
+  const kernel = readKernelListeners().filter((entry) => port === undefined || entry.port === port);
+  if (kernel.length === 0) return listeners;
 
-  const missing = readKernelListeners().filter(
-    (entry) => (port === undefined || entry.port === port) && !knownPorts.has(entry.port),
-  );
-  if (missing.length === 0) return listeners;
+  const inodes = planSocketLookup(kernel, listeners);
+  if (inodes.length === 0) return listeners;
 
-  const owners = findSocketOwners(missing.map((entry) => entry.inode));
+  const owners = findSocketOwners(inodes);
+  const scanned = new Set(inodes);
+  const lsofPids = new Map<number, Set<number | null>>();
+  for (const listener of listeners) {
+    let pids = lsofPids.get(listener.port);
+    if (!pids) {
+      pids = new Set();
+      lsofPids.set(listener.port, pids);
+    }
+    pids.add(listener.pid);
+  }
+
   const seen = new Set<string>();
   const extra: Listener[] = [];
 
-  for (const entry of missing) {
+  for (const entry of kernel) {
+    if (!scanned.has(entry.inode)) continue;
+
     const pid = owners.get(entry.inode);
     if (!pid) continue;
+    if (lsofPids.get(entry.port)?.has(pid)) continue;
 
     const key = `${entry.port}:${pid}`;
     if (seen.has(key)) continue;
