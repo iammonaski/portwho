@@ -1,0 +1,70 @@
+# portwho
+
+What is using that port? `portwho` answers it. Node.js runs the TypeScript
+directly; Bun is only the package manager. No runtime dependencies.
+
+Requires Node.js 22.18+ (native TypeScript type stripping) and `lsof`.
+
+```sh
+bun install
+bun link
+
+portwho              # list listening TCP ports
+portwho 3000         # details for port 3000
+portwho 3000 --kill  # details, ask y/N, then terminate
+```
+
+Built for and tested on Linux. It uses `lsof` plus `/proc`.
+
+```
+$ portwho
+PORT     PID  PROCESS     USER
+3000  107455  node        monaski
+3773   29506  t3code      monaski
+4182    3724  python3.14  monaski
+
+$ portwho 3000
+Port 3000: 1 process
+
+  PID       107455
+  Process   node
+  User      monaski
+  Command   next-server (v16.1.6)
+```
+
+## How it works
+
+- Listening sockets come from
+  `lsof -nP -w -iTCP -sTCP:LISTEN -F pcuLn`, executed with an argv array, never a
+  shell. Only a validated integer port is interpolated, into one fixed argument.
+- Process name is the executable's basename from `/proc/<pid>/exe`; the full
+  command comes from `/proc/<pid>/cmdline`; the user comes from lsof, or from
+  `/proc/<pid>/status` mapped through `/etc/passwd` for fallback entries.
+- lsof 4.99 silently skips processes whose thread name contains an unbalanced
+  parenthesis (e.g. `next-server (v1`). When lsof omits a listening port, those
+  sockets are recovered from `/proc/net/tcp{,6}` and `/proc/<pid>/fd`.
+
+## Behaviour
+
+- `--kill` shows the details first, then asks `[y/N]`. Only `y` or `yes`
+  proceeds; any other answer, or EOF, aborts without signalling anything.
+- Termination is SIGTERM only; there is no SIGKILL escalation.
+- Several processes on one port are all listed, and one confirmation signals
+  each of them.
+- A port held by a process invisible to you (another user's, without root)
+  cannot be attributed: `portwho <port>` says so and suggests sudo, and `--kill`
+  refuses. The plain list only shows processes it can attribute.
+- Only integers from 1 to 65535 are accepted, and `--kill` requires a port.
+
+Exit codes: `0` success (including a cancelled kill), `1` nothing listening,
+`2` error, bad input, permission denied, or a process that survived SIGTERM.
+
+## Tests
+
+```sh
+node --test             # or: bun run test
+bun run typecheck
+```
+
+Unit tests cover lsof and `/proc` output parsing, command-line validation and
+process-name selection.
